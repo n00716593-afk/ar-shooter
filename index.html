@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AR Shooter Online</title>
+
+<style>
+body {
+    margin: 0;
+    background: black;
+    color: white;
+    font-family: Arial;
+    text-align: center;
+}
+
+#menu, #game {
+    display: none;
+}
+
+button {
+    padding: 15px;
+    font-size: 18px;
+    margin: 10px;
+}
+
+video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+#hud {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    font-size: 20px;
+}
+
+#radar {
+    position: absolute;
+    top: 20px;
+    right: 20px;
+    width: 120px;
+    height: 120px;
+    border: 2px solid white;
+    border-radius: 50%;
+}
+
+#dot {
+    width: 10px;
+    height: 10px;
+    background: red;
+    border-radius: 50%;
+    position: absolute;
+}
+
+#shootBtn {
+    position: absolute;
+    bottom: 30px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 22px;
+    background: red;
+}
+
+#crosshair {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 25px;
+    height: 25px;
+    transform: translate(-50%, -50%);
+    border: 2px solid white;
+}
+</style>
+</head>
+
+<body>
+
+<div id="menu">
+    <h1>AR Shooter Online</h1>
+    <input id="roomInput" placeholder="ID комнаты"><br>
+    <button onclick="startGame()">Играть</button>
+</div>
+
+<div id="game">
+    <video id="camera" autoplay playsinline></video>
+
+    <div id="crosshair"></div>
+
+    <div id="hud">
+        ❤️ HP: <span id="hp">100</span><br>
+        📏 Дистанция: <span id="dist">...</span> км
+    </div>
+
+    <div id="radar">
+        <div id="dot"></div>
+    </div>
+
+    <button id="shootBtn" onclick="shoot()">🔫 ОГОНЬ</button>
+</div>
+
+<!-- Firebase -->
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
+
+<script>
+
+// 🔥 ТВОЙ FIREBASE CONFIG
+const firebaseConfig = {
+  apiKey: "AIzaSyDxSdbugRXPYXRI0q0nF2ITkV--J0ng0waI",
+  authDomain: "ar-game-43b87.firebaseapp.com",
+  databaseURL: "https://ar-game-43b87-default-rtdb.firebaseio.com",
+  projectId: "ar-game-43b87",
+};
+
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+
+// ----------------------
+
+let playerId = Math.random().toString(36).substr(2,5);
+let roomId;
+
+let myPos = null;
+let enemyPos = null;
+
+let myHP = 100;
+let enemyHP = 100;
+
+let myRef;
+let roomRef;
+
+// запуск меню
+menu.style.display = "block";
+
+function startGame() {
+    roomId = document.getElementById("roomInput").value;
+
+    if (!roomId) {
+        alert("Введите ID комнаты");
+        return;
+    }
+
+    menu.style.display = "none";
+    game.style.display = "block";
+
+    roomRef = db.ref("rooms/" + roomId);
+    myRef = roomRef.child(playerId);
+
+    myRef.set({
+        hp: 100
+    });
+
+    // слушаем игроков
+    roomRef.on("value", snap => {
+        let data = snap.val();
+        if (!data) return;
+
+        for (let id in data) {
+            if (id !== playerId) {
+                enemyPos = data[id].pos;
+                enemyHP = data[id].hp;
+            }
+        }
+    });
+
+    startCamera();
+    startGPS();
+    updateRadar();
+}
+
+// 📷 камера
+async function startCamera() {
+    try {
+        let stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: "environment" }
+        });
+        camera.srcObject = stream;
+    } catch (e) {
+        alert("Ошибка камеры");
+    }
+}
+
+// 📍 GPS
+function startGPS() {
+    navigator.geolocation.watchPosition(pos => {
+        myPos = {
+            lat: pos.coords.latitude,
+            lon: pos.coords.longitude
+        };
+
+        myRef.update({ pos: myPos });
+    });
+}
+
+// 📏 расстояние
+function getDistance(a, b) {
+    if (!a || !b) return 999;
+
+    let R = 6371;
+    let dLat = (b.lat - a.lat) * Math.PI/180;
+    let dLon = (b.lon - a.lon) * Math.PI/180;
+
+    let x = Math.sin(dLat/2)**2 +
+        Math.cos(a.lat*Math.PI/180) *
+        Math.cos(b.lat*Math.PI/180) *
+        Math.sin(dLon/2)**2;
+
+    return R * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1-x));
+}
+
+// угол
+function getAngle(a, b) {
+    let dy = b.lat - a.lat;
+    let dx = b.lon - a.lon;
+    return Math.atan2(dy, dx);
+}
+
+// 📡 радар
+function updateRadar() {
+    setInterval(() => {
+        if (!myPos || !enemyPos) return;
+
+        let dist = getDistance(myPos, enemyPos);
+        let angle = getAngle(myPos, enemyPos);
+
+        document.getElementById("dist").innerText = dist.toFixed(3);
+
+        let maxR = 50;
+        let scaled = Math.min(dist * 100, maxR);
+
+        let x = 60 + Math.cos(angle) * scaled;
+        let y = 60 + Math.sin(angle) * scaled;
+
+        dot.style.left = x + "px";
+        dot.style.top = y + "px";
+
+    }, 300);
+}
+
+// 🔫 стрельба
+function shoot() {
+    let dist = getDistance(myPos, enemyPos);
+
+    if (dist > 1) {
+        alert("Слишком далеко!");
+        return;
+    }
+
+    let hitChance = Math.max(0.2, 1 - dist);
+
+    if (Math.random() < hitChance) {
+        enemyHP -= 10;
+
+        roomRef.once("value", snap => {
+            let data = snap.val();
+
+            for (let id in data) {
+                if (id !== playerId) {
+                    roomRef.child(id).update({
+                        hp: enemyHP
+                    });
+                }
+            }
+        });
+
+        alert("ПОПАЛ 🔥");
+    } else {
+        alert("Промах 😢");
+    }
+}
+
+// ❤️ HP
+setInterval(() => {
+    if (!myRef) return;
+
+    myRef.once("value", snap => {
+        let data = snap.val();
+        if (!data) return;
+
+        myHP = data.hp;
+        document.getElementById("hp").innerText = myHP;
+
+        if (myHP <= 0) {
+            alert("Ты проиграл 💀");
+            location.reload();
+        }
+    });
+}, 1000);
+
+</script>
+
+</body>
+</html>
